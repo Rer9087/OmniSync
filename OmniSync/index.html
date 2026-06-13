@@ -389,5 +389,33 @@ function newGame(){
 
 newGame();
 </script>
+<audio id="bgm"></audio>
+
+<script>
+const playlist = [
+    "bgm1.mp3",
+    "bgm2.mp3"
+];
+
+let currentTrack = 0;
+const bgm = document.getElementById("bgm");
+
+function playTrack(index){
+    bgm.src = playlist[index];
+    bgm.play();
+}
+
+bgm.addEventListener("ended", () => {
+    currentTrack = (currentTrack + 1) % playlist.length;
+    playTrack(currentTrack);
+});
+
+// 第一次點擊畫面後開始播放
+document.addEventListener("click", () => {
+    if(bgm.paused){
+        playTrack(currentTrack);
+    }
+}, {once:true});
+</script>
 </body>
 </html>
