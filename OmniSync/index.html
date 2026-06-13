@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>OmniSync：失落時間線</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:#0f1120;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;min-height:100vh;padding:16px 8px;user-select:none;-webkit-user-select:none;touch-action:none;overflow-x:hidden;}
+
+.header{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:400px;margin-bottom:14px;}
+.score-group{display:flex;gap:24px;}
+.score-box{text-align:center;}
+.score-label{font-size:11px;color:#8892b0;text-transform:uppercase;letter-spacing:0.1em;}
+.score-value{font-size:26px;font-weight:700;color:#e6f1ff;line-height:1.1;}
+.restart-btn{background:#1e2a45;border:none;color:#8892b0;padding:8px 14px;border-radius:8px;font-size:13px;cursor:pointer;}
+.restart-btn:hover{background:#233150;color:#ccd6f6;}
+
+.board-wrap{background:#0a0d1a;border-radius:16px;padding:8px;}
+.grid{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;}
+.cell{width:40px;height:40px;border-radius:7px;background:#141828;transition:background 0.06s;}
+.cell.preview-ok{opacity:0.72;}
+.cell.preview-bad{background:#ff4757 !important;opacity:0.32;}
+
+.hint{font-size:12px;color:#4a5578;margin:10px 0 6px;text-align:center;height:16px;}
+
+.pieces-row{display:flex;gap:10px;justify-content:center;align-items:center;}
+.piece-slot{width:88px;height:88px;background:#0a0d1a;border-radius:12px;display:flex;align-items:center;justify-content:center;cursor:grab;border:2px solid transparent;transition:transform 0.12s,opacity 0.15s;}
+.piece-slot:active{cursor:grabbing;}
+.piece-slot.empty{opacity:0.2;cursor:default;}
+.piece-slot.dragging-src{opacity:0.3;}
+
+#ghost{position:fixed;pointer-events:none;z-index:1000;display:none;}
+
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,0.75);display:none;align-items:center;justify-content:center;z-index:50;}
+.overlay.show{display:flex;}
+.go-card{background:#131726;border:1px solid #1e2a45;border-radius:20px;padding:36px 48px;text-align:center;}
+.go-title{font-size:30px;font-weight:700;color:#ccd6f6;margin-bottom:4px;}
+.go-label{font-size:13px;color:#8892b0;margin-bottom:4px;}
+.go-score{font-size:52px;font-weight:700;color:#e6f1ff;margin-bottom:20px;}
+.play-btn{background:#3d7eff;color:#fff;border:none;border-radius:100px;padding:12px 36px;font-size:16px;font-weight:600;cursor:pointer;}
+.play-btn:hover{opacity:0.9;}
+.play-btn:active{transform:scale(0.97);}
+
+@media(max-width:420px){.cell{width:36px;height:36px;}.piece-slot{width:80px;height:80px;}}
+.hero{
+    display:flex;
+    align-items:center;
+    gap:16px;
+    margin-bottom:20px;
+}
+
+.omni-avatar{
+    width:90px;
+    height:90px;
+    object-fit:contain;
+}
+
+.hero h1{
+    color:#00e5ff;
+    font-size:38px;
+    text-shadow:0 0 15px #00e5ff;
+}
+
+.hero p{
+    color:white;
+}
+
+body{
+    background-image:url("chronos_city.jpg");
+    background-size:cover;
+    background-position:center;
+    background-attachment:fixed;
+}
+
+.board-wrap{
+    background:rgba(0,20,40,0.85);
+    border:2px solid #00e5ff;
+    box-shadow:0 0 25px rgba(0,229,255,.6);
+}
+
+.piece-slot{
+    background:rgba(0,0,0,.5);
+}
+
+.go-card{
+    background:#09121f;
+    border:2px solid #7a5cff;
+}
+</style>
+</head>
+<body>
+  
+<div class="hero">
+    <img src="omni.png" class="omni-avatar">
+    <div>
+        <h1>OMNISYNC</h1>
+        <p>Lost Timeline</p>
+    </div>
+</div>
+
+<div class="header">
+  <div class="score-group">
+    <div class="score-box"><div class="score-label">Synchronization</div><div class="score-value" id="score">0</div></div>
+    <div class="score-box"><div class="score-label">Best Timeline</div><div class="score-value" id="best">0</div></div>
+  </div>
+  <button class="restart-btn" onclick="newGame()">Restore Timeline</button>
+</div>
+
+<div class="board-wrap"><div class="grid" id="grid"></div></div>
+
+<p class="hint">收集資訊碎片，重建時間線</p>
+
+<div class="pieces-row" id="pieces"></div>
+
+<div id="ghost"></div>
+
+<div class="overlay" id="overlay">
+  <div class="go-card">
+    <img src="entropy.png"
+     style="width:180px;margin-bottom:12px;">
+    <div class="go-title">Timeline Collapse</div>
+    <div class="go-label">Synchronization</div>
+    <div class="go-score" id="final-score">0</div>
+    <button class="play-btn" onclick="newGame()">再玩一局</button>
+  </div>
+</div>
+
+<script>
+const G = 8, GAP = 3, GHOST_CS = 28;
+const COLORS = ['#FF4757','#3D7EFF','#2ED573','#FFA502','#A29BFE','#00CEC9','#FF6348','#FD79A8'];
+const SHAPES = [
+  [[0,0]],
+  [[0,0],[0,1]],[[0,0],[1,0]],
+  [[0,0],[0,1],[0,2]],[[0,0],[1,0],[2,0]],
+  [[0,0],[0,1],[0,2],[0,3]],[[0,0],[1,0],[2,0],[3,0]],
+  [[0,0],[0,1],[0,2],[0,3],[0,4]],[[0,0],[1,0],[2,0],[3,0],[4,0]],
+  [[0,0],[0,1],[1,0],[1,1]],
+  [[0,0],[0,1],[0,2],[1,0],[1,1],[1,2]],
+  [[0,0],[1,0],[2,0],[0,1],[1,1],[2,1]],
+  [[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]],
+  [[0,0],[1,0],[2,0],[2,1]],[[0,1],[1,1],[2,0],[2,1]],
+  [[0,0],[0,1],[1,1],[2,1]],[[0,0],[0,1],[1,0],[2,0]],
+  [[0,0],[0,1],[1,0],[1,1],[2,0],[2,1]],
+  [[0,0],[0,1],[0,2],[1,2]],[[0,0],[1,0],[1,1],[1,2]],
+  [[0,0],[0,1],[0,2],[1,0]],[[0,2],[1,0],[1,1],[1,2]],
+];
+
+let grid, pieces, score, best = 0;
+let dragging = null;
+let hoverR = -1, hoverC = -1;
+const ghostEl = document.getElementById('ghost');
+
+// --- helpers ---
+function rndPiece() {
+  return { shape: SHAPES[Math.floor(Math.random()*SHAPES.length)], color: COLORS[Math.floor(Math.random()*COLORS.length)] };
+}
+function dims(p) {
+  return { rows: Math.max(...p.shape.map(([r])=>r))+1, cols: Math.max(...p.shape.map(([,c])=>c))+1 };
+}
+function mat(p) {
+  const {rows,cols} = dims(p);
+  const m = Array(rows).fill(null).map(()=>Array(cols).fill(false));
+  for (const [r,c] of p.shape) m[r][c]=true;
+  return {m,rows,cols};
+}
+function canPlace(p,r,c) {
+  for (const [dr,dc] of p.shape) {
+    const nr=r+dr,nc=c+dc;
+    if (nr<0||nr>=G||nc<0||nc>=G||grid[nr][nc]) return false;
+  }
+  return true;
+}
+function hasMoves() {
+  for (const p of pieces) {
+    if (!p) continue;
+    for (let r=0;r<G;r++) for (let c=0;c<G;c++) if (canPlace(p,r,c)) return true;
+  }
+  return false;
+}
+
+// --- grid logic ---
+function doPlace(idx,r,c) {
+  const p = pieces[idx];
+  for (const [dr,dc] of p.shape) grid[r+dr][c+dc]=p.color;
+  score += p.shape.length;
+  pieces[idx] = null;
+  clearLines();
+  if (pieces.every(x=>!x)) pieces=[rndPiece(),rndPiece(),rndPiece()];
+  if (score>best) best=score;
+  document.getElementById('score').textContent=score;
+  document.getElementById('best').textContent=best;
+  if (!hasMoves()) setTimeout(()=>{
+    document.getElementById('final-score').textContent=score;
+    document.getElementById('overlay').classList.add('show');
+  },350);
+  else render();
+}
+function clearLines() {
+  let cr=[],cc=[];
+  for (let r=0;r<G;r++) if (grid[r].every(v=>v)) cr.push(r);
+  for (let c=0;c<G;c++) if (grid.every(row=>row[c])) cc.push(c);
+  for (const r of cr) grid[r].fill(null);
+  for (const c of cc) for (let r=0;r<G;r++) grid[r][c]=null;
+  const n=cr.length+cc.length;
+  if (n>0) score += n*18+(n>1?n*n*6:0);
+}
+
+// --- position utils ---
+function getClient(e) {
+  if (e.touches&&e.touches.length) return {x:e.touches[0].clientX,y:e.touches[0].clientY};
+  if (e.changedTouches&&e.changedTouches.length) return {x:e.changedTouches[0].clientX,y:e.changedTouches[0].clientY};
+  return {x:e.clientX,y:e.clientY};
+}
+
+// 從 grid 元素的實際 bounding rect 計算格子索引
+function clientToCell(cx,cy,p) {
+  const rect = document.getElementById('grid').getBoundingClientRect();
+  // 計算實際格子寬度（從 DOM 取得，避免寫死）
+  const cellW = (rect.width  - (G-1)*GAP) / G;
+  const cellH = (rect.height - (G-1)*GAP) / G;
+  const stepW = cellW + GAP;
+  const stepH = cellH + GAP;
+
+  const rawCol = Math.floor((cx - rect.left) / stepW);
+  const rawRow = Math.floor((cy - rect.top)  / stepH);
+
+  // 讓游標對到方塊中心
+  const {rows,cols} = dims(p);
+  return { r: rawRow - Math.floor(rows/2), c: rawCol - Math.floor(cols/2) };
+}
+
+function isOverGrid(cx,cy) {
+  const rect = document.getElementById('grid').getBoundingClientRect();
+  return cx>=rect.left && cx<=rect.right && cy>=rect.top && cy<=rect.bottom;
+}
+
+// --- ghost ---
+function buildGhostHTML(p,cs) {
+  const {m,rows,cols} = mat(p);
+  let h=`<div style="display:grid;grid-template-columns:repeat(${cols},${cs}px);gap:2px;opacity:0.85;">`;
+  for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) {
+    h += m[r][c]
+      ? `<div style="width:${cs}px;height:${cs}px;border-radius:4px;background:url('shard.png');
+background-size:cover;
+background-position:center;"></div>`
+      : `<div style="width:${cs}px;height:${cs}px;"></div>`;
+  }
+  return h+'</div>';
+}
+function placeGhost(cx,cy,p) {
+  const {rows,cols} = dims(p);
+  const gw = cols*GHOST_CS+(cols-1)*2;
+  const gh = rows*GHOST_CS+(rows-1)*2;
+  ghostEl.style.left=(cx-gw/2)+'px';
+  ghostEl.style.top=(cy-gh/2)+'px';  // 跟著游標居中
+}
+function showGhost(p,cx,cy) {
+  ghostEl.innerHTML=buildGhostHTML(p,GHOST_CS);
+  ghostEl.style.display='block';
+  placeGhost(cx,cy,p);
+}
+function hideGhost() { ghostEl.style.display='none'; }
+
+// --- drag handlers ---
+function onStartDrag(idx,e) {
+  if (!pieces[idx]) return;
+  e.preventDefault();
+  dragging={idx,piece:pieces[idx]};
+  hoverR=hoverC=-1;
+  const {x,y}=getClient(e);
+  showGhost(dragging.piece,x,y);
+  renderPieces();
+  renderGrid();
+}
+
+function onMoveDrag(e) {
+  if (!dragging) return;
+  e.preventDefault();
+  const {x,y}=getClient(e);
+  if (isOverGrid(x,y)) {
+    // 在格子上：隱藏浮動方塊，只顯示格子預覽
+    hideGhost();
+    const {r,c}=clientToCell(x,y,dragging.piece);
+    hoverR=r; hoverC=c;
+  } else {
+    // 不在格子上：顯示浮動方塊，清除格子預覽
+    showGhost(dragging.piece,x,y);
+    hoverR=hoverC=-1;
+  }
+  renderGrid();
+}
+
+function onEndDrag(e) {
+  if (!dragging) return;
+  e.preventDefault();
+  const {x,y}=getClient(e);
+  const {r,c}=clientToCell(x,y,dragging.piece);
+  const p=dragging.piece, idx=dragging.idx;
+  dragging=null; hoverR=hoverC=-1; hideGhost();
+  if (canPlace(p,r,c)) doPlace(idx,r,c);
+  else render();
+}
+
+document.addEventListener('mousemove',onMoveDrag);
+document.addEventListener('mouseup',onEndDrag);
+document.addEventListener('touchmove',onMoveDrag,{passive:false});
+document.addEventListener('touchend',onEndDrag,{passive:false});
+
+// --- render ---
+function getPreview() {
+  const map=new Map();
+  if (!dragging||hoverR<-5||hoverC<-5) return map;
+  const p=dragging.piece;
+  const ok=canPlace(p,hoverR,hoverC);
+  for (const [dr,dc] of p.shape) {
+    const nr=hoverR+dr,nc=hoverC+dc;
+    if (nr>=0&&nr<G&&nc>=0&&nc<G) map.set(nr*G+nc,{ok,color:p.color});
+  }
+  return map;
+}
+
+function renderGrid() {
+  const el=document.getElementById('grid');
+  const preview=getPreview();
+  let h='';
+  for (let r=0;r<G;r++) for (let c=0;c<G;c++) {
+    const color=grid[r][c];
+    const pv=preview.get(r*G+c);
+    let cls='cell',style='';
+    if (color)
+    style=`
+    background:url('shard.png');
+    background-size:cover;
+    background-position:center;
+    `;
+    else if (pv) {
+      if (pv.ok){cls+=' preview-ok';style=`
+background:url('shard.png');
+background-size:cover;
+background-position:center;
+opacity:0.6;
+`;}
+      else cls+=' preview-bad';
+    }
+    h+=`<div class="${cls}" style="${style}"></div>`;
+  }
+  el.innerHTML=h;
+}
+
+function renderPieces() {
+  const el=document.getElementById('pieces');
+  let h='';
+  for (let i=0;i<3;i++) {
+    const p=pieces[i];
+    if (!p){h+=`<div class="piece-slot empty"></div>`;continue;}
+    const isSrc=dragging&&dragging.idx===i;
+    const {m:mt,rows,cols}=mat(p);
+    const cs=Math.min(14,Math.floor(58/Math.max(rows,cols)));
+    let mg=`<div style="display:grid;grid-template-columns:repeat(${cols},${cs}px);gap:2px;">`;
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) {
+      mg+=mt[r][c]
+        ?`<div style="width:${cs}px;height:${cs}px;border-radius:3px;background:url('shard.png');
+background-size:cover;
+background-position:center;"></div>`
+        :`<div style="width:${cs}px;height:${cs}px;"></div>`;
+    }
+    mg+='</div>';
+    h+=`<div class="piece-slot${isSrc?' dragging-src':''}" data-i="${i}">${mg}</div>`;
+  }
+  el.innerHTML=h;
+  el.querySelectorAll('.piece-slot:not(.empty)').forEach(slot=>{
+    const i=+slot.dataset.i;
+    slot.addEventListener('mousedown',e=>onStartDrag(i,e));
+    slot.addEventListener('touchstart',e=>onStartDrag(i,e),{passive:false});
+  });
+}
+
+function render(){renderGrid();renderPieces();}
+
+function newGame(){
+  document.getElementById('overlay').classList.remove('show');
+  grid=Array(G).fill(null).map(()=>Array(G).fill(null));
+  pieces=[rndPiece(),rndPiece(),rndPiece()];
+  score=0;hoverR=hoverC=-1;dragging=null;hideGhost();
+  document.getElementById('score').textContent='0';
+  render();
+}
+
+newGame();
+</script>
+</body>
+</html>
